@@ -44,9 +44,9 @@ class PublicTests(unittest.TestCase):
 
     def test_scoped_exceptions(self):
         digest = MODULE['SCRCPY'].encode()
-        self.assertIsNone(inspect('scripts/build.zsh', digest))
+        self.assertIsNone(inspect('macos/Runtime.swift', digest))
         self.assertIsNotNone(inspect('README.md', digest))
-        self.assertIsNotNone(inspect('scripts/build.zsh', digest + b'0'))
+        self.assertIsNotNone(inspect('macos/Runtime.swift', digest + b'0'))
         self.assertIsNone(inspect('scripts/build-secure.zsh', b'pin=$(generate)'))
         self.assertIsNone(inspect('macos/Trust.swift', b'let pin = text.trimmingCharacters()'))
 

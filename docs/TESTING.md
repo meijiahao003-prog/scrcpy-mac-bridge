@@ -2,7 +2,7 @@
 
 [安装指南](INSTALL.md) · [操作说明](USAGE.md) · [安全与隐私](../SECURITY.md)
 
-以下为复现步骤与预期结果。不同设备的输入法、后台策略、通知授权和编码器能力可能不同。不要用真实聊天或凭据进行测试。
+以下是 v1.10.0 的复现步骤与预期结果。公开安装包的首次配对尚未完成真机端到端验证。不同设备的输入法、后台策略、通知授权和编码器能力可能不同。不要用真实聊天或凭据进行测试。
 
 ## 离线检查
 
@@ -12,14 +12,35 @@
 ./scripts/check.zsh
 ```
 
-脚本检查 zsh 语法、应用属性表和 Swift 类型，并运行设备状态、恢复策略、画质及键盘菜单测试。请确认命令正常退出，留意终端中报告的失败项。网络中断、设备锁定与窗口恢复的模拟测试不能代替真机验证。
+脚本检查 zsh 语法、应用属性表和 Swift 类型，并用临时身份模拟 USB 安装、证书变化、绑定冲突和断线重试，同时运行设备状态、恢复策略、画质及键盘菜单测试。请确认命令正常退出，留意终端中报告的失败项。网络中断、设备锁定与窗口恢复的模拟测试不能代替真机验证。
+
+### 手动复核工具归档和手机配对逻辑
+
+如已准备好[构建环境](INSTALL.md#从源码构建)，可用以下两组命令分别复核。第一组用本地原始归档检查导入、拒绝损坏文件、缓存修复和路径安全，第二组用 JDK 在临时目录中测试两个组件对无效密钥和冲突绑定的处理。请保留上一步的 `sdk` 变量，按实际位置调整 `archive`。
+
+```zsh
+scratch="$(mktemp -d)"
+archive="$HOME/Downloads/scrcpy-macos-aarch64-v5.1.tar.gz"
+xcrun swiftc -module-cache-path "$scratch/cache" macos/Runtime.swift tests/runtime/main.swift -o "$scratch/runtime"
+"$scratch/runtime" "$archive"
+```
+
+```zsh
+classes="$(mktemp -d)"
+jdk="$sdk/java/Contents/Home/bin"
+"$jdk/javac" --release 8 -d "$classes" android/common/PairStore.java tests/android/PairStoreTest.java
+"$jdk/java" -cp "$classes" PairStoreTest
+```
 
 ## 安装与功能验收
 
-按[安装指南](INSTALL.md)分别构建两端，检查 Mac 签名和两个 APK 的签名、权限。构建脚本会验证上游 scrcpy 归档。签名、配对材料和编译环境都可能影响生成文件的摘要。
+按[安装指南](INSTALL.md)下载并核对安装包。请分别记录支持 APK 的鸿蒙 HarmonyOS 4.2.0 系列机型和 Android 机型的测试结果。记录手机系统版本、对应接口级别、Mac 芯片和系统版本、两端应用版本、运行方式与观察结果。未测试的项目标明「未验证」。低于 API 31 的设备单独标记通知跳转不适用。
 
 | 测试 | 操作与预期 |
 | --- | --- |
+| 安装包 | 全新 macOS 账户无需安装开发工具即可启动日曜。首次可选择下载或手动导入完整官方归档。损坏归档应被拒绝。 |
+| USB 配对 | 无手机、未授权或连接多部 USB 手机时，应拒绝配对。只接一部已授权的本人手机，检查安装提示，确认两个组件和双方密钥核对成功。此时不应自动打开传统无线调试端口或授予通知使用权。 |
+| 原绑定复核 | 关掉「本次连接保持解锁」和投屏窗口，使用「通过 USB 更新月涵…」核对同一部手机。重启两端后应保留原配对。不要为制造冲突而删除正常设备的密钥。 |
 | 组件入口 | 手机桌面仅显示月涵。系统应用列表能找到月涵和月涵通知。进入「月涵 → 功能管理 → 通知同步」能检查通知使用权并返回主页。 |
 | 加密连接 | 首次用 USB 绑定。在可信私网中开启连接，拔线后确认日曜菜单仍显示「加密 Wi-Fi · TLS 1.3 · 双向验证」。 |
 | 键盘输入 | 在手机设置搜索框试英文、退格、数字和拼音选词。再分别切换「文字优先」与「原版兼容」，确认新模式重开投屏生效。 |
@@ -33,11 +54,12 @@
 
 ## 可选的实机 TLS 检查
 
-先完成 USB 绑定，将日曜安装在默认位置，打开月涵并启动服务。将 `phone_ip` 设置为自己的手机私网地址。在可信网络中运行，测试工具会使用独立的回环端口并在结束时断开。
+先用公开版完成首次配对，打开月涵、启动加密服务，并在可信私网允许无线调试。工具使用当前账户下的公开版配对资料和已校验的 ADB 缓存。按提示在本机输入手机私网地址，工具使用独立的回环端口并在结束时断开。
 
 ```zsh
+read -r "phone_ip?手机私网 IPv4 地址 "
 out="$(mktemp -d)"
-xcrun swiftc -module-cache-path "$out/cache" macos/Trust.swift macos/SecurePipe.swift tests/tls/main.swift -o "$out/verify"
+xcrun swiftc -module-cache-path "$out/cache" macos/Trust.swift macos/Runtime.swift macos/SecurePipe.swift tests/tls/main.swift -o "$out/verify"
 "$out/verify" "$phone_ip"
 "$out/verify" "$phone_ip" reject
 "$out/verify" "$phone_ip"
@@ -56,3 +78,16 @@ git diff --cached --check
 ```
 
 提交后可执行 `/usr/bin/python3 scripts/check-public.py --revision HEAD` 复核该提交的文件快照。扫描不覆盖所有历史提交和未暂存文件。请另外审核待发布历史、提交身份与提交说明，不要将个人构建产物、密钥、设备标识或通知内容写入仓库。
+
+### 核对发行成品
+
+1. 从待发布的源码构建，在独立的空目录检查输出。确认日曜包中没有用户私钥、手机或网关摘要、配对记录、上游工具缓存和本机调试日志。不要从使用中的应用目录直接打包。
+2. 挂载 DMG，检查日曜的临时签名和版本。核对两个内嵌 APK 与同次构建的独立 APK 逐字节一致。用 Android Build Tools 的 `apksigner verify --print-certs` 检查两个 APK 签名及证书一致性，升级发行时再对照上一版的签名。签名有效不代表兼容性已验证。
+3. 核对手机权限、两个配对入口的系统权限限制及桌面入口。月涵通知不应有联网权限。确认发行包只带通用程序和公开证书，排除 APK 签名私钥和签名密码文件。
+4. 再次核对 `SHA256SUMS.txt`。只上传 DMG、两个通用 APK 和校验清单。发布后重新下载并比对文件摘要。
+
+可在自己的构建目录运行以下命令。脚本会只读挂载本次构建的 DMG，核对应用签名、文件清单、常见隐私标记、内嵌与独立 APK、手机权限和校验值，然后卸载磁盘映像。仍需人工核对来源及签名连续性。
+
+```zsh
+./scripts/verify-release.zsh "$sdk" "$out/release"
+```

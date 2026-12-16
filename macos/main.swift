@@ -4,18 +4,14 @@ import CryptoKit
 
 let root = Bundle.main.bundleURL.appendingPathComponent("Contents")
 let resources = root.appendingPathComponent("Resources")
-let binary = root.appendingPathComponent("MacOS")
+let binary = MirrorRuntime.folder
 let adbURL = binary.appendingPathComponent("adb")
 let defaults = UserDefaults.standard
 func digest(_ s: String) -> String {
     SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
 }
-func saved(_ key: String) -> String {
-    (try? String(contentsOf: resources.appendingPathComponent(key + ".sha256"), encoding: .utf8))?
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-}
-let phoneHash = saved("Phone")
-let networkHash = saved("Router")
+var phoneHash: String { TunnelTrust.binding()?.phone ?? "" }
+var networkHash: String { TunnelTrust.binding()?.router ?? "" }
 func privateIP(_ s: String) -> Bool {
     let p = s.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
     guard p.count == 4, p.map({ String($0) }).joined(separator: ".") == s else { return false }
@@ -28,7 +24,7 @@ func localEnv() -> [String:String] {
     }
     env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
     env["ADB"] = adbURL.path
-    env["SCRCPY_SERVER_PATH"] = resources.appendingPathComponent("scrcpy-server").path
+    env["SCRCPY_SERVER_PATH"] = binary.appendingPathComponent("scrcpy-server").path
     env["SCRCPY_ICON_DIR"] = resources.path
     env["LC_ALL"] = "C"
     return env
@@ -290,7 +286,7 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recovery.cancelWindow()
     }
     private func scheduleCheck(after seconds:Int,manual:Bool=false) {
-        guard phase != .exiting, !probing, (manual || (automatic && recovery.offline)) else {
+        guard setup == nil, phase != .exiting, !probing, (manual || (automatic && recovery.offline)) else {
             refreshRecovery()
             return
         }
@@ -783,7 +779,37 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func statusHint(_ text:String) { item.button?.toolTip = "日曜 · " + text }
 
 
+    private var setup: SetupAssistant?
+    private var menuReady = false
+    private let phoneUpdate = NSMenuItem()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DispatchQueue.main.async { self.startSetup(updating:false) }
+    }
+    @objc private func updatePhone() {
+        guard phase == .background, !holding, player == nil, setup == nil else { return }
+        cancelCheck()
+        startSetup(updating:true)
+    }
+    private func startSetup(updating:Bool) {
+        let previous = item?.menu
+        item?.menu = nil
+        let assistant = SetupAssistant(queue:queue,updating:updating) { [weak self] success in
+            guard let self else { return }
+            self.setup = nil
+            if updating {
+                self.item.menu = previous
+                if success { self.openOrFocus() }
+                else if self.recovery.offline { self.scheduleCheck(after:1) }
+            } else if success {
+                self.installMenu()
+            } else { NSApp.terminate(nil) }
+        }
+        setup = assistant
+        assistant.begin()
+    }
+    private func installMenu() {
+        menuReady = true
         defaults.set("未启用",forKey:"keyboardStatus")
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName:"iphone.radiowaves.left.and.right",accessibilityDescription:"日曜")
@@ -799,6 +825,10 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowButton.target = self
         windowButton.action = #selector(toggleWindow)
         menu.addItem(.separator())
+        phoneUpdate.title = "通过 USB 更新月涵…"
+        phoneUpdate.target = self
+        phoneUpdate.action = #selector(updatePhone)
+        menu.addItem(phoneUpdate)
         configureRecovery(menu)
         menu.addItem(.separator())
         configureHold(menu)
@@ -817,6 +847,7 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func menuWillOpen(_ menu: NSMenu) {
+        phoneUpdate.isHidden = phase != .background || holding || player != nil
         alerts.refresh()
         refreshRecovery()
         if menu !== diagnosis { fillDiagnosis() }
@@ -824,7 +855,7 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu:NSMenu) {
         if menu === diagnosis { refreshRecovery(); fillDiagnosis() }
     }
-    func applicationDidBecomeActive(_ notification: Notification) { alerts.refresh() }
+    func applicationDidBecomeActive(_ notification: Notification) { if menuReady { alerts.refresh() } }
     func applicationWillTerminate(_ notification: Notification) {
         stopRecovery()
         if phase == .unlocking { clearUnlock() }
@@ -898,7 +929,7 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else { openOrFocus() }
     }
     private func openOrFocus() {
-        guard phase != .exiting else { return }
+        guard setup == nil, menuReady, phase != .exiting else { return }
         alerts.refresh()
         if phase == .unlocking {
             if keyboard?.isRunning == true { activateKeyboard() }
@@ -1006,7 +1037,7 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let pick = alert("手机的调试端口已关闭","加密服务需要连接手机本机 ADB 5555。开启后该端口也会在局域网监听，其他调试工具可能使用明文。仅在可信网络开启。本助手只使用验证通过的加密连接或 USB。",["只用 USB","开启并重试","取消"])
             if pick == 0 { defaults.set("USB 直连",forKey:"linkStatus"); return .cable(u) }
             guard pick == 1, verifiedCable() == u, let ip = ip, let net = router(ip),
-                  net == networkHash || net == defaults.string(forKey:"trustedRouter") else { return .quit }
+                  net == networkHash else { return .quit }
             adb("-s",u,"tcpip","5555")
             Thread.sleep(forTimeInterval:2)
             return .retry

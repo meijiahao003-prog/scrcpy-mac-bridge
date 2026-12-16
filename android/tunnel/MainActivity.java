@@ -11,6 +11,7 @@ import android.os.*;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.*;
+import local.scrcpy.common.PairStore;
 
 public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -19,6 +20,7 @@ public final class MainActivity extends Activity {
     private NotificationEntry notices;
     private TextView state, details;
     private Button toggle;
+    private boolean starting;
     private String problem;
     private final Runnable update=new Runnable() {
         public void run() { paint(); handler.postDelayed(this,1200); }
@@ -65,7 +67,7 @@ public final class MainActivity extends Activity {
         notices=new NotificationEntry(panel);
         button(body,"连接状态通知设置",false).setOnClickListener(v->notificationSettings());
         text(body,"连接与隐私",17,INK,true,22);
-        text(body,"请让手机与 Mac 连入同一可信 Wi-Fi。首次通过 USB 绑定后可拔线。若重启手机或系统结束服务，请在这里重新启动。",15,MUTED,false,7);
+        text(body,"请让手机与 Mac 连入同一可信 Wi-Fi。首次配对时，等日曜显示加密 Wi-Fi 双向验证成功再拔线。若重启手机或系统结束服务，请在这里重新启动。",15,MUTED,false,7);
         text(body,"在上方「通知同步」中管理「月涵通知」的使用权。它独立运行，没有联网权限，系统应用管理中会单独显示。",15,MUTED,false,8);
         text(body,"停止加密连接不会关闭原有的 ADB 5555 端口。离开可信网络前，请从日曜菜单关闭无线调试。",15,0xff854a14,false,10);
         setContentView(scroll);
@@ -126,6 +128,7 @@ public final class MainActivity extends Activity {
         catch (RuntimeException e) { toast("请在系统设置中允许月涵显示连接状态通知"); }
     }
     private void startChecked() {
+        if (PairStore.trustedTLS(getNoBackupFilesDir()) == null) { paint(); return; }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},1); return;
         }
@@ -137,8 +140,9 @@ public final class MainActivity extends Activity {
         }
         try {
             startForegroundService(new Intent(this,LinkService.class));
+            starting=true;
             toggle.setEnabled(false);
-            handler.postDelayed(()->{ toggle.setEnabled(true); paint(); },900);
+            handler.postDelayed(()->{ starting=false; paint(); },900);
         } catch (RuntimeException e) { problem="系统暂时不允许启动，请保持应用在前台重试。"; paint(); }
     }
     @Override public void onRequestPermissionsResult(int id,String[] permissions,int[] grants) {
@@ -154,6 +158,15 @@ public final class MainActivity extends Activity {
     @Override protected void onPause(){handler.removeCallbacks(update); super.onPause();}
     private void paint(){
         boolean on=LinkService.running;
+        boolean paired=on || PairStore.trustedTLS(getNoBackupFilesDir())!=null;
+        toggle.setEnabled(paired && !starting);
+        toggle.setAlpha(paired ? 1f : .45f);
+        if (!paired) {
+            state.setText("等待 USB 配对");
+            state.setTextColor(0xff8b5114);
+            details.setText("用 USB 数据线连接 Mac，在「日曜」中完成配对。只授权你信任的电脑。配对后，回到这里启动加密连接。");
+            return;
+        }
         state.setText(on ? "加密服务已开启" : "加密服务未启动");
         state.setTextColor(on ? ACCENT : 0xff8b5114);
         details.setText(problem!=null ? problem : on ? LinkService.status : "仅接受证书匹配的 Mac 连接。启动后显示常驻通知。");

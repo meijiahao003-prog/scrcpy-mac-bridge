@@ -23,6 +23,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509ExtendedKeyManager;
 import javax.net.ssl.X509TrustManager;
 import javax.security.auth.x500.X500Principal;
+import local.scrcpy.common.PairStore;
 
 /** The phone key stays in Android Keystore. Enrollment exports only the DER digest. */
 public final class TunnelIdentity {
@@ -68,21 +69,21 @@ public final class TunnelIdentity {
         catch (Exception failure) { return ""; }
     }
 
-    private static void verifyMac(X509Certificate leaf) throws CertificateException {
+    private static void verifyMac(X509Certificate leaf, String digest) throws CertificateException {
         if (leaf == null) throw new CertificateException();
         try {
             leaf.checkValidity();
-            if (!sha256(leaf).equals(MacPin.SHA256)) throw new CertificateException();
+            if (!sha256(leaf).equals(digest)) throw new CertificateException();
         } catch (Exception rejected) { throw new CertificateException(); }
     }
 
-    static void checkSession(SSLSocket socket) throws Exception {
+    static void checkSession(SSLSocket socket, String digest) throws Exception {
         if (!"TLSv1.3".equals(socket.getSession().getProtocol())) throw new CertificateException();
-        verifyMac((X509Certificate) socket.getSession().getPeerCertificates()[0]);
+        verifyMac((X509Certificate) socket.getSession().getPeerCertificates()[0], digest);
     }
 
-    static SSLContext context() throws Exception {
-        if (!MacPin.SHA256.matches("[a-f0-9]{64}")) throw new CertificateException();
+    static SSLContext context(String digest) throws Exception {
+        if (!PairStore.validDigest(digest)) throw new CertificateException();
         KeyStore.PrivateKeyEntry entry = identity();
         X509Certificate leaf = (X509Certificate) entry.getCertificate();
         X509ExtendedKeyManager km = new X509ExtendedKeyManager() {
@@ -104,7 +105,7 @@ public final class TunnelIdentity {
         X509TrustManager tm = new X509TrustManager() {
             @Override public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
                 if (chain == null || chain.length == 0) throw new CertificateException();
-                verifyMac(chain[0]);
+                verifyMac(chain[0], digest);
             }
             @Override public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
                 throw new CertificateException();

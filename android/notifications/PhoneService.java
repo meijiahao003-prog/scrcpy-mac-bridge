@@ -28,7 +28,7 @@ public final class PhoneService extends NotificationListenerService {
     @Override public void onListenerConnected() {
         recent.clear();
         TapRegistry.attach(this);
-        channel.start();
+        channel.start(this);
     }
 
     @Override public void onListenerDisconnected() {

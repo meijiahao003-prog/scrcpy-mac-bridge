@@ -1,5 +1,6 @@
 package local.scrcpy.phone;
 
+import android.content.Context;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.util.Base64;
@@ -12,6 +13,7 @@ import java.security.spec.*;
 import java.util.concurrent.*;
 import javax.crypto.*;
 import javax.crypto.spec.*;
+import local.scrcpy.common.PairStore;
 
 final class PhoneChannel {
     private static final String ADDRESS = "local.scrcpy.phone.alerts.v1";
@@ -20,13 +22,22 @@ final class PhoneChannel {
     private volatile LocalSocket client;
     private volatile BlockingQueue<String> events;
 
-    synchronized void start() {
-        if (server != null) return;
+    synchronized void start(Context context) {
+        active = this;
+        pairingUpdated(context);
+    }
+    static void pairingUpdated(Context context) {
+        PhoneChannel channel = active;
+        if (channel != null) channel.open(context);
+    }
+    private synchronized void open(Context context) {
+        if (active != this || server != null) return;
+        PublicKey pinned = PairStore.trustedNotifications(context.getNoBackupFilesDir());
+        if (pinned == null) return;
         try {
             LocalServerSocket s = new LocalServerSocket(ADDRESS);
             server = s;
-            active = this;
-            new Thread(() -> listen(s), "PhoneAlerts").start();
+            new Thread(() -> listen(s, pinned), "PhoneAlerts").start();
         } catch (IOException ignored) {}
     }
     synchronized void stop() {
@@ -42,7 +53,7 @@ final class PhoneChannel {
     }
     boolean connected() { return events != null; }
 
-    private void listen(LocalServerSocket current) {
+    private void listen(LocalServerSocket current, PublicKey pinned) {
         while (server == current) {
             LocalSocket socket = null;
             try {
@@ -51,7 +62,7 @@ final class PhoneChannel {
                 if (socket.getPeerCredentials().getUid() != 2000) continue;
                 client = socket;
                 socket.setSoTimeout(5000);
-                serve(socket, current);
+                serve(socket, current, pinned);
             } catch (Exception ignored) {
                 // No event payloads or exception data are written to logs.
                 if (socket == null) android.os.SystemClock.sleep(500);
@@ -71,9 +82,7 @@ final class PhoneChannel {
         h.init(new SecretKeySpec(key,"HmacSHA256"));
         return h.doFinal(data);
     }
-    private void serve(LocalSocket socket, LocalServerSocket source) throws Exception {
-        PublicKey pinned = KeyFactory.getInstance("EC").generatePublic(
-            new X509EncodedKeySpec(Base64.decode(MacIdentity.PUBLIC,Base64.DEFAULT)));
+    private void serve(LocalSocket socket, LocalServerSocket source, PublicKey pinned) throws Exception {
         KeyPairGenerator gen = KeyPairGenerator.getInstance("EC");
         gen.initialize(new ECGenParameterSpec("secp256r1"));
         KeyPair ephemeral = gen.generateKeyPair();

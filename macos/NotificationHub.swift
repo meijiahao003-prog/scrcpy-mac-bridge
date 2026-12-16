@@ -66,7 +66,7 @@ final class NotificationHub: NSObject, UNUserNotificationCenterDelegate {
         if !details { center.removeAllDeliveredNotifications() }
     }
     @objc private func showSettings() {
-        if let url = URL(string:"x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=local.scrcpy.mirror.wifi") {
+        if let url = URL(string:"x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=local.scrcpy.mirror.wifi.public") {
             NSWorkspace.shared.open(url)
         }
     }

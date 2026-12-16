@@ -17,6 +17,7 @@ SOURCE = re.compile(
     r'(?:LICENSE|README\.md|SECURITY\.md|TOOLCHAIN\.txt|\.git(?:ignore|attributes)'
     r'|docs/[A-Za-z0-9_-]+\.md|macos/(?:Info\.plist|\w+\.swift)'
     r'|scripts/[\w-]+\.(?:zsh|swift|py)|tests/(?:[\w-]+/)*[\w-]+\.(?:py|swift|zsh)'
+    r'|android/common/PairStore\.java|tests/android/PairStoreTest\.java'
     r'|android/(?:notifications|tunnel)/(?:AndroidManifest\.xml|\w+\.java'
     r'|res/(?:drawable|mipmap-anydpi-v\d+)/\w+\.xml))', re.ASCII)
 ICON = re.compile(
@@ -28,11 +29,12 @@ PRIVATE = re.compile(
 
 # These downloads are verified by the public build instructions. Restrict each
 # exception to the exact line AND file to avoid exempting any user fingerprint.
-SCRCPY = 'expected=' + (
-    '7b7a3323ab4936bc' 'fee60b4312c58406' 'a8367339f528f5d3' 'a0b871798a8eaa26')
+SCRCPY = '    private static let archiveSHA = "' + (
+    '7b7a3323ab4936bc' 'fee60b4312c58406' 'a8367339f528f5d3' 'a0b871798a8eaa26"')
+CONTENTS = '    private static let contentsSHA = "' + (
+    '2d423999bd1607f4' 'f2179b517e555799' '74645fbbcd1be1e1' 'fc36b982340f37c8"')
 EXCEPTIONS = {
-    'scripts/build.zsh': {SCRCPY},
-    'docs/INSTALL.md': {SCRCPY},
+    'macos/Runtime.swift': {SCRCPY, CONTENTS},
     'TOOLCHAIN.txt': {
         '2a88ccb044a8fb00' '957be93245da6357' 'c11b55717511509d' '147cbcc5d93b2109  jdk.tgz',
         '0988cacad01b38a1' '8a47bac14a0695f2' '46bc76c1b06c0eeb' '8eb0dc825ab0c8e0  platform.zip',

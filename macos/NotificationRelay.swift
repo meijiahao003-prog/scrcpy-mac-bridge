@@ -19,8 +19,7 @@ final class NotificationRelay {
 
     func start(_ id: String, status: @escaping (String) -> Void, receive: @escaping (PhoneNotice) -> Void) {
         worker.async {
-            let file = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support/local.scrcpy.mirror.wifi/pair.p256")
+            let file = TunnelTrust.identityFolder.appendingPathComponent("pair.p256")
             guard let raw = try? Data(contentsOf:file), raw.count == 32,
                   let privateKey = try? P256.KeyAgreement.PrivateKey(rawRepresentation:raw)
             else { status("找不到本机配对密钥"); return }

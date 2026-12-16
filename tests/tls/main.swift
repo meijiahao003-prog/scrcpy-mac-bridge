@@ -7,7 +7,7 @@ func verify() -> Int32 {
         print("Usage: verify <paired-phone-private-IPv4> [reject]")
         return 2
     }
-    guard let id = TunnelTrust.identity(), let original = TunnelTrust.phonePin() else {
+    guard MirrorRuntime.ready, let id = TunnelTrust.identity(), let original = TunnelTrust.phonePin() else {
         print("Local identity or USB enrollment missing")
         return 3
     }
@@ -17,8 +17,7 @@ func verify() -> Int32 {
         print("Could not initialize local listener")
         return 4
     }
-    let adb = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Applications/日曜.app/Contents/MacOS/adb")
+    let adb = MirrorRuntime.folder.appendingPathComponent("adb")
     func call(_ arguments: String...) -> String? {
         let task = Process(), out = Pipe()
         task.executableURL = adb
@@ -50,7 +49,7 @@ func verify() -> Int32 {
     }
     guard tunnel.active, let sdk = call("-s",tunnel.endpoint,"shell","getprop","ro.build.version.sdk"),
           Int(sdk) != nil, tunnel.active else { print("Connection failed"); return 1 }
-    print("Paired channel verified. Android API \(sdk).")
+    print("Paired channel verified. Compatible API \(sdk).")
     return 0
 }
 

@@ -50,6 +50,10 @@ DerivedData/
 MacIdentity.java
 MacPin.java
 local.scrcpy.mirror.wifi/
+local.scrcpy.mirror.wifi.public/
+local.scrcpy.mirror.release-signing/
+binding.json
+*.spki
 local.properties
 *.log
 

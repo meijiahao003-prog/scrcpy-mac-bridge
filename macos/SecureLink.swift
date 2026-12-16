@@ -125,7 +125,7 @@ final class SecureLink {
         guard let ip = preferredIP ?? advertisedIP() ?? defaults.string(forKey: "lastIPv4"),
               privateIP(ip) else { return fail("未找到手机 Wi-Fi 地址，请用 USB 刷新地址") }
         guard let net = router(ip) else { return fail(routeProblem(ip)) }
-        guard net == networkHash || net == defaults.string(forKey: "trustedRouter") else {
+        guard net == networkHash else {
             return fail("当前网关与已确认的网关不符，请切回可信 Wi-Fi")
         }
         guard withState({

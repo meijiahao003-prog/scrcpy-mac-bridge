@@ -2,14 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>local.scrcpy.mirror.wifi</string>
+    <key>CFBundleIdentifier</key><string>local.scrcpy.mirror.wifi.public</string>
     <key>CFBundleName</key><string>日曜</string>
     <key>CFBundleDisplayName</key><string>日曜</string>
     <key>CFBundleExecutable</key><string>Mirror</string>
     <key>CFBundleIconFile</key><string>Sun.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>20</string>
-    <key>CFBundleShortVersionString</key><string>1.9.4</string>
+    <key>CFBundleVersion</key><string>21</string>
+    <key>CFBundleShortVersionString</key><string>1.10.0</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>

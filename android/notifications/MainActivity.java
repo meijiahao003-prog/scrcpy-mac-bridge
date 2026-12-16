@@ -16,6 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import local.scrcpy.common.PairStore;
 
 public final class MainActivity extends Activity {
     private static final int INK = 0xff1e2550, MUTED = 0xff505973, ACCENT = 0xff304bc1;
@@ -23,6 +24,7 @@ public final class MainActivity extends Activity {
     private TextView state;
     private Button manage, test;
     private boolean granted;
+    private final Runnable pairingCheck = this::refresh;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -76,12 +78,30 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        refresh();
+    }
+
+    @Override protected void onPause() {
+        state.removeCallbacks(pairingCheck);
+        super.onPause();
+    }
+
+    private void refresh() {
         granted = getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(listener);
+        boolean paired = PairStore.trustedNotifications(getNoBackupFilesDir()) != null;
+        manage.setEnabled(granted || paired);
+        manage.setAlpha(granted || paired ? 1f : .45f);
+        manage.setText(granted ? "管理通知使用权" : "打开通知使用权设置");
+        test.setEnabled(granted && paired);
+        test.setAlpha(granted && paired ? 1f : .45f);
+        if (!paired) {
+            state.setText("请先在日曜中通过 USB 配对");
+            state.setTextColor(0xff9b5112);
+            state.postDelayed(pairingCheck, 1200);
+            return;
+        }
         state.setText(granted ? "已允许读取通知" : "等待通知使用权");
         state.setTextColor(granted ? ACCENT : 0xff9b5112);
-        manage.setText(granted ? "管理通知使用权" : "打开通知使用权设置");
-        test.setEnabled(granted);
-        test.setAlpha(granted ? 1f : .45f);
     }
 
     private void openSettings() {

@@ -28,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
+import local.scrcpy.common.PairStore;
 
 /** A user-started, visible mutual TLS bridge with exactly one fixed destination. */
 public final class LinkService extends Service {
@@ -44,6 +45,7 @@ public final class LinkService extends Service {
     private volatile ServerSocket listener;
     private NotificationManager manager;
     private Thread supervisor;
+    private String trustedMac;
     private String last = "";
 
     @Override public IBinder onBind(Intent intent) { return null; }
@@ -55,6 +57,12 @@ public final class LinkService extends Service {
             return START_NOT_STICKY;
         }
         if (supervisor != null) return START_NOT_STICKY;
+        trustedMac = PairStore.trustedTLS(getNoBackupFilesDir());
+        if (trustedMac == null) {
+            shutdown("请先通过 USB 在日曜中配对");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         manager = getSystemService(NotificationManager.class);
         try {
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,
@@ -120,7 +128,7 @@ public final class LinkService extends Service {
 
     private void serve() {
         try {
-            final SSLContext context = TunnelIdentity.context();
+            final SSLContext context = TunnelIdentity.context(trustedMac);
             while (!ended) {
                 if (!visible()) { shutdown("请先允许本应用显示通知"); stopSelf(); return; }
                 InetAddress ip = address();
@@ -231,7 +239,7 @@ public final class LinkService extends Service {
                     tls.setNeedClientAuth(true);
                     tls.setSoTimeout(6000);
                     tls.startHandshake();
-                    TunnelIdentity.checkSession(tls);
+                    TunnelIdentity.checkSession(tls, trustedMac);
                     if (ended || !ip.equals(address()) || !visible() || raw.isClosed()) return;
                     tls.setSoTimeout(0);
                     local.setTcpNoDelay(true);
