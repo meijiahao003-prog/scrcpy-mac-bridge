@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.scrcpy.mirror.wifi</string>
+    <key>CFBundleName</key><string>scrcpy 无线投屏</string>
+    <key>CFBundleDisplayName</key><string>scrcpy 无线投屏</string>
+    <key>CFBundleExecutable</key><string>Mirror</string>
+    <key>CFBundleIconFile</key><string>Mirror.icns</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>9</string>
+    <key>CFBundleShortVersionString</key><string>1.6</string>
+    <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>通过双向验证的 TLS 加密连接与手机同步通知、投屏和使用键盘。</string>
+</dict>
+</plist>

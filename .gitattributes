@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.plist text
+*.swift text
+*.zsh text
+*.java text
