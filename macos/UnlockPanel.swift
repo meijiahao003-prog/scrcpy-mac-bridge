@@ -1,6 +1,6 @@
 import AppKit
 
-/// A nonmodal guide. Keyboard input belongs to scrcpy's separate USB window.
+/// A nonmodal guide. Keyboard input belongs to scrcpy's separate keyboard window.
 final class UnlockPanel: NSObject, NSWindowDelegate {
     private let onKeyboard: () -> Void
     private let onWake: () -> Void
@@ -17,17 +17,17 @@ final class UnlockPanel: NSObject, NSWindowDelegate {
         self.onWake = onWake
         self.onCancel = onCancel
         super.init()
-        window.title = "scrcpy 无线投屏"
+        window.title = "日曜 · 手机解锁"
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         guard let view = window.contentView else { return }
 
         let symbol = NSImageView()
-        symbol.image = NSImage(systemSymbolName: "lock.iphone", accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: "lock.shield", accessibilityDescription: nil)
-        symbol.symbolConfiguration = .init(pointSize: 26, weight: .medium)
-        symbol.contentTintColor = .controlAccentColor
+        symbol.image = NSApp.applicationIconImage
+        symbol.imageScaling = .scaleProportionallyUpOrDown
+        symbol.widthAnchor.constraint(equalToConstant:38).isActive = true
+        symbol.heightAnchor.constraint(equalToConstant:38).isActive = true
         let title = NSTextField(labelWithString: "请先解锁手机")
         title.font = .systemFont(ofSize: 21, weight: .semibold)
         let header = NSStackView(views: [symbol, title])

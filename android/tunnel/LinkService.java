@@ -58,7 +58,7 @@ public final class LinkService extends Service {
         manager = getSystemService(NotificationManager.class);
         try {
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,
-                    "加密投屏连接", NotificationManager.IMPORTANCE_LOW));
+                    "月涵 · 加密连接", NotificationManager.IMPORTANCE_LOW));
             if (!visible()) {
                 shutdown("请先允许本应用显示通知");
                 stopSelf();
@@ -89,8 +89,8 @@ public final class LinkService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 2,
                 new Intent(this,LinkService.class).setAction(STOP),flags);
         return new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .setContentTitle("无线投屏加密服务正在运行")
+                .setSmallIcon(R.drawable.moon_status)
+                .setContentTitle("月涵 · 加密连接已开启")
                 .setContentText(text).setContentIntent(open)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)

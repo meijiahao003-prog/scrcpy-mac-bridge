@@ -16,7 +16,7 @@ let states:[(String,PhoneLock)] = [
 ]
 for (text,state) in states {precondition(PhoneLock.parse(text)==state)}
 let usb = "serial device usb:123 model:phone transport_id:1"
-let net = "192.168.0.2:5555 device model:phone transport_id:2"
+let net = "192.0.2.1:5555 device model:phone transport_id:2"
 let cases:[(String,String?)] = [
     (usb,"serial"), (usb+"\n"+net,"serial"), (net,nil),
     ("serial device transport_id:3",nil),("other device usb:1",nil),("serial offline usb:1",nil),
@@ -84,3 +84,22 @@ for (offset,enabled,verified,state,expected) in windowCases {
                                       allowed:enabled,verified:verified,state:state) == expected)
 }
 print(windowCases.count, "window recovery checks passed")
+
+let unlocked = "serial\n0\ndeviceLocked=0\nshowing=false"
+precondition(PhoneLock.verifiedStatus(unlocked,expected:"serial") == .unlocked)
+precondition(PhoneLock.verifiedStatus(unlocked,expected:"other") == nil)
+precondition(PhoneLock.verifiedStatus("",expected:"serial") == nil)
+for response in ["serial\n0\ndeviceLocked=0", "serial\n1\ndeviceLocked=0\nshowing=false",
+                 "serial\n0\ndeviceLocked=0\nshowing=true", unlocked+"\nextra"] {
+    precondition(PhoneLock.verifiedStatus(response,expected:"serial") == .unknown)
+}
+for (state,ready,age,allowed) in [(PhoneLock.unlocked,true,0.5,true),(.locked,true,0.1,false),
+                                  (.unknown,true,0.1,false),(.unlocked,true,0.51,false),
+                                  (.unlocked,true,-1,false),(.unlocked,false,0.1,false)] {
+    precondition(WindowReadiness.canLaunch(state:state,encryptedAndReady:ready,age:age) == allowed)
+}
+precondition(WindowReadiness.pollDelay(elapsed:10,keyboard:false)==0.18)
+precondition(WindowReadiness.pollDelay(elapsed:20,keyboard:false)==0.34)
+precondition(WindowReadiness.pollDelay(elapsed:40,keyboard:false)==0.7)
+precondition(WindowReadiness.pollDelay(elapsed:40,keyboard:true)==0.18)
+print("Device identity, partial response, readiness and polling checks passed")

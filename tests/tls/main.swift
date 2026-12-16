@@ -18,7 +18,7 @@ func verify() -> Int32 {
         return 4
     }
     let adb = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Applications/scrcpy 无线投屏.app/Contents/MacOS/adb")
+        .appendingPathComponent("Applications/日曜.app/Contents/MacOS/adb")
     func call(_ arguments: String...) -> String? {
         let task = Process(), out = Pipe()
         task.executableURL = adb

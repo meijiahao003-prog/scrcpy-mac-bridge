@@ -18,7 +18,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 public final class MainActivity extends Activity {
-    private static final int INK = 0xff152e36, MUTED = 0xff485e65, TEAL = 0xff00685e;
+    private static final int INK = 0xff1e2550, MUTED = 0xff505973, ACCENT = 0xff304bc1;
     private ComponentName listener;
     private TextView state;
     private Button manage, test;
@@ -28,23 +28,38 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         listener = new ComponentName(this, PhoneService.class);
         ScrollView page = new ScrollView(this);
-        page.setBackgroundColor(0xfff2f7f6);
+        page.setBackgroundColor(0xfff2f5ff);
         page.setFitsSystemWindows(true);
         page.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                 | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        getWindow().setStatusBarColor(0xfff2f7f6);
-        getWindow().setNavigationBarColor(0xfff2f7f6);
+        getWindow().setStatusBarColor(0xfff2f5ff);
+        getWindow().setNavigationBarColor(0xfff2f5ff);
 
         LinearLayout body = column(20);
         page.addView(body);
-        text(body, "投屏通知助手", 28, INK, true, 10);
-        text(body, "在 Mac 接收通知，点击后打开对应页面。", 16, MUTED, false, 6);
+        TextView back=text(body,"‹  返回月涵",16,ACCENT,true,0);
+        back.setMinHeight(dp(48));
+        back.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        back.setFocusable(true);
+        back.setOnClickListener(v->finish());
+        LinearLayout mast=new LinearLayout(this);
+        mast.setOrientation(LinearLayout.HORIZONTAL);
+        mast.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.ImageView mark=new android.widget.ImageView(this);
+        mark.setImageResource(R.mipmap.ic_launcher);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams dims=new LinearLayout.LayoutParams(dp(54),dp(54));
+        dims.setMarginEnd(dp(13));
+        mast.addView(mark,dims);
+        text(mast,"通知同步",27,INK,true,0);
+        add(body,mast,10);
+        text(body, "在 Mac 的「日曜」接收提醒，点击后打开对应页面。", 16, MUTED, false, 6);
         LinearLayout card = column(18);
         card.setBackground(round(0xffffffff, 20));
         add(body, card, 24);
-        state = text(card, "", 19, TEAL, true, 0);
+        state = text(card, "", 19, ACCENT, true, 0);
         state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        text(card, "在系统设置中选择「投屏通知助手」，允许读取通知后返回这里。", 15, MUTED, false, 8);
+        text(card, "在系统设置中选择「月涵通知」，允许读取通知后返回这里。", 15, MUTED, false, 8);
         manage = button(card, "打开通知使用权设置", true);
         manage.setOnClickListener(v -> openSettings());
         test = button(card, "向 Mac 发送测试提醒", false);
@@ -55,7 +70,7 @@ public final class MainActivity extends Activity {
         text(body, "系统授权后，助手可以读取手机通知。Mac 助手在前台或后台开启同步时，助手通过本机调试连接向 Mac 发送应用名、发送人和消息预览。应用隐藏的正文无法显示。", 15, MUTED, false, 8);
         text(body, "助手不申请联网权限，不保存通知历史。预览可能出现在 Mac 锁定屏幕和通知中心，请留意隐私。", 15, MUTED, false, 10);
         text(body, "如何关闭？", 17, INK, true, 22);
-        text(body, "在 Mac 菜单栏的手机图标下取消「同步手机通知」即可暂停。要撤销手机授权，请点上方设置按钮，关闭「投屏通知助手」的通知使用权。", 15, MUTED, false, 8);
+        text(body, "在 Mac 菜单栏点日曜的手机图标，取消「同步手机通知」即可暂停。要撤销手机授权，请点上方设置按钮，关闭「月涵通知」的通知使用权。", 15, MUTED, false, 8);
         setContentView(page);
     }
 
@@ -63,7 +78,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         granted = getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(listener);
         state.setText(granted ? "已允许读取通知" : "等待通知使用权");
-        state.setTextColor(granted ? TEAL : 0xff9b5112);
+        state.setTextColor(granted ? ACCENT : 0xff9b5112);
         manage.setText(granted ? "管理通知使用权" : "打开通知使用权设置");
         test.setEnabled(granted);
         test.setAlpha(granted ? 1f : .45f);
@@ -132,8 +147,8 @@ public final class MainActivity extends Activity {
         b.setText(label);
         b.setAllCaps(false);
         b.setTextSize(16);
-        b.setTextColor(filled ? 0xffffffff : TEAL);
-        b.setBackground(round(filled ? TEAL : 0xffdef3ef, 12));
+        b.setTextColor(filled ? 0xffffffff : ACCENT);
+        b.setBackground(round(filled ? ACCENT : 0xffe5ebff, 12));
         b.setMinHeight(dp(50));
         b.setPadding(dp(12),dp(10),dp(12),dp(10));
         add(parent, b, filled ? 18 : 10);

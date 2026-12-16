@@ -113,6 +113,8 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let heading = NSMenuItem()
     private let connectionLabel = NSMenuItem()
     private let windowButton = NSMenuItem()
+    private let videoQuality = VideoQualityMenu(settings: defaults)
+    private let mirrorKeyboard = MirrorKeyboardMenu(settings: defaults)
     private let alerts = NotificationHub()
     private var player: Process?
     private var device: String?
@@ -224,7 +226,7 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if notices, let note = defaults.string(forKey:"restoreNoticeStatus") { label("上次恢复提醒 · " + note) }
         if recovery.offline {
             diagnosis.addItem(.separator())
-            label("确认两端在同一可信网络，手机加密服务已启动。")
+            label("确认两端在同一可信网络，手机上的「月涵」已启动加密连接。")
             label("持续超时可唤醒手机，断开并重连手机 Wi-Fi。")
         }
         diagnosis.addItem(.separator())
@@ -472,7 +474,7 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         p.environment = localEnv()
         p.arguments = ["--serial",id,"--force-adb-forward","--no-video","--no-audio","--mouse=disabled",
                        "--keyboard=uhid","--no-clipboard-autosync","--no-power-on","--time-limit=120",
-                       "--window-title",kind + " · 请看着手机手动输入","--window-width","480","--window-height","240"]
+                       "--window-title","日曜 · " + kind + " · 请看着手机手动输入","--window-width","480","--window-height","240"]
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
@@ -495,16 +497,29 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
             reflectUnlock()
         }
     }
+    private static func verifiedLock(_ id: String) -> PhoneLock? {
+        if !id.hasPrefix("127.0.0.1:") {
+            return secureDevice(id) ? PhoneLock.read(id) : nil
+        }
+        guard SecureLink.shared.ready(id) else { return nil }
+        let result = adb("-s",id,"shell","getprop ro.serialno; " + PhoneLock.query)
+        guard SecureLink.shared.ready(id) else { return nil }
+        return PhoneLock.verifiedStatus(result, expected: phoneHash)
+    }
     private func pollUnlock(_ id:String, _ token:UUID, _ recover:Bool) {
         guard phase == .unlocking, attempt == token else { return }
         if Date() >= unlockDeadline { cancelUnlock(); return }
         let used = keyboardSerial
-        queue.asyncAfter(deadline:.now()+0.7) {
-            guard DispatchQueue.main.sync(execute:{ self.phase == .unlocking && self.attempt == token }) else { return }
-            let verified = secureDevice(id)
-            let state = verified ? PhoneLock.read(id) : .unknown
+        let delay = WindowReadiness.pollDelay(elapsed:120 - unlockDeadline.timeIntervalSinceNow, keyboard:used != nil)
+        queue.asyncAfter(deadline:.now()+delay) {
+            guard DispatchQueue.main.sync(execute:{ self.phase == .unlocking && self.attempt == token && self.device == id }) else { return }
+            let started = ProcessInfo.processInfo.systemUptime
+            let snapshot = Self.verifiedLock(id)
+            let verified = snapshot != nil
+            let state = snapshot ?? .unknown
             DispatchQueue.main.async {
-                guard self.phase == .unlocking, self.attempt == token else { return }
+                guard self.phase == .unlocking, self.attempt == token, self.device == id else { return }
+                guard self.inactive.isEmpty, self.player == nil else { self.cancelUnlock(); return }
                 self.keyboardAvailable = verified && state == .locked
                 if !verified {
                     self.cancelUnlock()
@@ -518,7 +533,13 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if Date() >= self.unlockDeadline { self.cancelUnlock(); return }
                 if state == .unlocked {
                     self.clearUnlock()
-                    self.prepareMirror(id,allowRecovery:recover,automatic:false)
+                    if WindowReadiness.canLaunch(state:state, encryptedAndReady:SecureLink.shared.ready(id),
+                                                 age:ProcessInfo.processInfo.systemUptime-started) {
+                        self.attempt = UUID()
+                        self.launch(id,allowRecovery:recover)
+                    } else {
+                        self.prepareMirror(id,allowRecovery:recover,automatic:false)
+                    }
                     return
                 }
                 self.reflectUnlock()
@@ -562,8 +583,9 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alerts.attach(id)
         update(.connecting,"正在检查手机锁定状态…")
         queue.async {
-            let online = secureDevice(id)
-            let state = online ? PhoneLock.read(id) : .unknown
+            let snapshot = Self.verifiedLock(id)
+            let online = snapshot != nil
+            let state = snapshot ?? .unknown
             DispatchQueue.main.async {
                 guard self.attempt == token, self.phase == .connecting else { return }
                 guard self.device == id, !id.hasPrefix("127.0.0.1:") || SecureLink.shared.ready(id) else {
@@ -758,18 +780,20 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
     }
-    private func statusHint(_ text:String) { item.button?.toolTip = text }
+    private func statusHint(_ text:String) { item.button?.toolTip = "日曜 · " + text }
 
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         defaults.set("未启用",forKey:"keyboardStatus")
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName:"iphone.radiowaves.left.and.right",accessibilityDescription:"scrcpy 无线投屏")
+        item.button?.image = NSImage(systemSymbolName:"iphone.radiowaves.left.and.right",accessibilityDescription:"日曜")
         let menu = NSMenu()
         menu.addItem(heading)
         menu.addItem(connectionLabel)
         connectionLabel.title = "正在核实连接方式…"
         menu.addItem(windowButton)
+        videoQuality.install(in: menu)
+        mirrorKeyboard.install(in: menu)
         let unlock = menu.addItem(withTitle:"用 Mac 键盘解锁手机…", action:#selector(requestUnlock), keyEquivalent:"")
         unlock.target = self
         windowButton.target = self
@@ -780,9 +804,9 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configureHold(menu)
         alerts.openMirror = { [weak self] token in self?.openNotice(token) }
         alerts.install(menu)
-        let stop = menu.addItem(withTitle:"退出助手，保留无线调试", action:#selector(end),keyEquivalent:"q")
+        let stop = menu.addItem(withTitle:"退出日曜，保留无线调试", action:#selector(end),keyEquivalent:"q")
         stop.target = self
-        let disable = menu.addItem(withTitle:"退出并关闭无线调试",action:#selector(disableWifi),keyEquivalent:"")
+        let disable = menu.addItem(withTitle:"退出日曜并关闭无线调试",action:#selector(disableWifi),keyEquivalent:"")
         disable.target = self
         item.menu = menu
         menu.delegate = self
@@ -816,8 +840,8 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func update(_ next:Phase,_ text:String) {
         phase = next
         holdItem.isEnabled = next != .unlocking && next != .connecting && next != .closing && next != .exiting
-        heading.title = text
-        item.button?.toolTip = text
+        heading.title = "日曜 · " + text
+        item.button?.toolTip = "日曜 · " + text
         defaults.set(text,forKey:"mirrorStatus")
         switch next {
         case .visible: windowButton.title = "关闭投屏窗口，助手留在后台"
@@ -1011,11 +1035,13 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard player == nil, phase != .exiting else { return }
         let wireless = id.hasPrefix("127.0.0.1:")
         let kind = wireless ? "加密无线投屏" : "USB 投屏"
+        let quality = videoQuality.selection
+        let typing = mirrorKeyboard.selection
         let p = Process()
         p.executableURL = binary.appendingPathComponent("scrcpy")
         p.environment = localEnv()
         p.arguments = ["--serial",id,"--force-adb-forward","--turn-screen-off","--keep-active", holding ? "--no-cleanup" : "--power-off-on-close",
-                       "--window-title","\(kind) · HUAWEI"]
+                       quality.argument,"--window-title","日曜 · " + kind] + typing.arguments
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
@@ -1027,9 +1053,11 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         do {
             try p.run()
             player = p
+            videoQuality.playing = quality
+            mirrorKeyboard.playing = typing
             device = id
             alerts.attach(id)
-            update(.visible,kind + " · HUAWEI")
+            update(.visible,kind)
             goToNotification(p,id,initial:true)
             if !holding { watchVisibleLock(p,id) }
             if holding && keeper == nil {
@@ -1050,6 +1078,8 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func didClose(_ p:Process, _ id:String,_ allowRecovery:Bool) {
         guard player === p else { return }
         player = nil
+        videoQuality.playing = nil
+        mirrorKeyboard.playing = nil
         if phase == .exiting { completeExit(); return }
         if reopen { standby(); openOrFocus(); return }
         // A normal close, including the red window button, only ends scrcpy.

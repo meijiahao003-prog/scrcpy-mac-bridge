@@ -113,7 +113,7 @@ public final class PhoneService extends NotificationListenerService {
         }
         if (sender.isEmpty() && body.isEmpty()) return;
         if (duplicate(sbn.getKey(), sender, body)) return;
-        String label = test ? "投屏助手" : appLabel(pkg);
+        String label = test ? "月涵通知" : appLabel(pkg);
         if (!channel.connected()) return;
         String route = TapRegistry.issue(this, sbn);
         if (!channel.send(sbn.getKey(), pkg, label, sender, body, test, route)) {

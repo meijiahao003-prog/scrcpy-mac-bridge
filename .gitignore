@@ -52,3 +52,27 @@ MacPin.java
 local.scrcpy.mirror.wifi/
 local.properties
 *.log
+
+# Test caches and local diagnostics
+__pycache__/
+*.py[cod]
+*.trace
+*.crash
+*.ips
+*.log.*
+*.mobileprovision
+*.xcuserdatad/
+*.keychain*
+*.sqlite*
+*.db
+*.p8
+*.ppk
+*.asc
+*.csr
+*.dmg
+*.ipa
+*.pkg
+*.bak
+*.previous/
+.private/
+private/

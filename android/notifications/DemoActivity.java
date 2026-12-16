@@ -20,7 +20,7 @@ public final class DemoActivity extends Activity {
                 Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open = PendingIntent.getActivity(context,741,target,PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(context,channel)
-                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setSmallIcon(R.drawable.moon_status)
                 .setCategory(Notification.CATEGORY_MESSAGE)
                 .setContentTitle("跳转测试 · 示例会话")
                 .setContentText("请点这条 Mac 提醒，验证投屏和会话跳转。")

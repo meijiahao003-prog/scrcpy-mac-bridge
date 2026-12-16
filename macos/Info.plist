@@ -3,17 +3,17 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>local.scrcpy.mirror.wifi</string>
-    <key>CFBundleName</key><string>scrcpy 无线投屏</string>
-    <key>CFBundleDisplayName</key><string>scrcpy 无线投屏</string>
+    <key>CFBundleName</key><string>日曜</string>
+    <key>CFBundleDisplayName</key><string>日曜</string>
     <key>CFBundleExecutable</key><string>Mirror</string>
-    <key>CFBundleIconFile</key><string>Mirror.icns</string>
+    <key>CFBundleIconFile</key><string>Sun.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>12</string>
-    <key>CFBundleShortVersionString</key><string>1.7</string>
+    <key>CFBundleVersion</key><string>20</string>
+    <key>CFBundleShortVersionString</key><string>1.9.4</string>
     <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSLocalNetworkUsageDescription</key><string>通过双向验证的 TLS 加密连接与手机同步通知、投屏和使用键盘。</string>
+    <key>NSLocalNetworkUsageDescription</key><string>日曜通过双向验证的加密连接与手机上的月涵同步通知、投屏和使用键盘。</string>
 </dict>
 </plist>

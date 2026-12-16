@@ -8,14 +8,32 @@ enum PhoneLock: Equatable {
         guard lines.count >= 2, lines[0] == "0" else { return .unknown }
         if lines[1] == "deviceLocked=1" { return .locked }
         guard lines[1] == "deviceLocked=0" else { return .unknown }
-        // On this Huawei, showingAndNotOccluded stays true even when the keyguard
+        // On some systems, showingAndNotOccluded stays true even when the keyguard
         // service has dismissed the UI. Do not hold the USB keyboard open then.
         if lines.dropFirst(2).contains("showing=true") { return .unknown }
         return .unlocked
     }
+    static let query = "am get-current-user; dumpsys trust | grep -Eo 'deviceLocked=[01]' | head -1; dumpsys window policy | grep -Eo 'showing=(true|false)' | head -1; true"
     static func read(_ id:String) -> Self {
-        let query = "am get-current-user; dumpsys trust | grep -Eo 'deviceLocked=[01]' | head -1; dumpsys window policy | grep -Eo 'showing=(true|false)' | head -1; true"
         return parse(adb("-s",id,"shell",query))
+    }
+    // One round trip for the bound device and lock state. Reject partial results.
+    static func verifiedStatus(_ text:String, expected:String) -> Self? {
+        let lines = text.split(whereSeparator: { $0.isNewline }).map(String.init)
+        guard let serial = lines.first, !serial.isEmpty, digest(serial) == expected else { return nil }
+        guard lines.count == 4, lines[1] == "0",
+              lines[3] == "showing=false" || lines[3] == "showing=true" else { return .unknown }
+        return parse(lines.dropFirst().joined(separator:"\n"))
+    }
+}
+
+enum WindowReadiness {
+    static func pollDelay(elapsed: TimeInterval, keyboard: Bool) -> TimeInterval {
+        if keyboard || elapsed < 12 { return 0.18 }
+        return elapsed < 35 ? 0.34 : 0.7
+    }
+    static func canLaunch(state: PhoneLock, encryptedAndReady: Bool, age: TimeInterval) -> Bool {
+        state == .unlocked && encryptedAndReady && (0...0.5).contains(age)
     }
 }
 

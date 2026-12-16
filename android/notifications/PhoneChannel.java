@@ -124,6 +124,6 @@ final class PhoneChannel {
     }
     static boolean sendTest() {
         PhoneChannel link = active;
-        return link != null && link.send("self-test","local.scrcpy.phone","投屏通知助手","手机测试","手机与 Mac 已连接，通知预览可以使用。",true,"");
+        return link != null && link.send("self-test","local.scrcpy.phone","月涵通知","手机测试","手机与 Mac 已连接，通知预览可以使用。",true,"");
     }
 }

@@ -181,7 +181,7 @@ final class NotificationHub: NSObject, UNUserNotificationCenterDelegate {
     }
     @objc private func testAlert() {
         authorize {
-            self.deliver(PhoneNotice(app:"投屏助手", sender:"本机测试", body:"Mac 通知已开启。点击这条提醒可打开投屏窗口。", key:"mac.test",test:true))
+            self.deliver(PhoneNotice(app:"日曜", sender:"本机测试", body:"Mac 通知已开启。点击这条提醒可打开投屏窗口。", key:"mac.test",test:true))
         }
     }
     private func deliver(_ notice: PhoneNotice) {

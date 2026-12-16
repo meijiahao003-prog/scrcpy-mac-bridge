@@ -87,7 +87,7 @@ final class SecurePipe {
             guard remote else { return "本机 ADB 连接中断，请重试或重启 Mac 助手" }
             switch error {
             case .posix(.ECONNREFUSED):
-                return "加密端口拒绝连接，请核对手机地址并启动「投屏加密连接」"
+                return "加密端口拒绝连接，请核对手机地址并启动「月涵」"
             case .posix(.ENETUNREACH), .posix(.EHOSTUNREACH), .posix(.ENETDOWN), .posix(.EHOSTDOWN):
                 return "手机网络地址不可达，请检查 Wi-Fi、路由和手机地址"
             case .posix(.EPERM), .posix(.EACCES):
