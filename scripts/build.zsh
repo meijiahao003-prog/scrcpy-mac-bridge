@@ -37,7 +37,7 @@ for n in 16 32 128 256 512; do
 done
 /usr/bin/iconutil -c icns "$ic" -o "$res/Mirror.icns"
 export CLANG_MODULE_CACHE_PATH="$out/ModuleCache"
-/usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path "$out/ModuleCache" -O -o "$mac/Mirror" "$src/main.swift" "$src/SecurePipe.swift" "$src/SecureLink.swift" "$src/Trust.swift" "$src/DeviceState.swift" "$src/UnlockPanel.swift" "$src/NotificationHub.swift" "$src/NotificationRelay.swift"
+/usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path "$out/ModuleCache" -O -o "$mac/Mirror" "$src/main.swift" "$src/SecurePipe.swift" "$src/SecureLink.swift" "$src/Trust.swift" "$src/DeviceState.swift" "$src/Recovery.swift" "$src/UnlockPanel.swift" "$src/NotificationHub.swift" "$src/NotificationRelay.swift"
 if /usr/bin/xattr -p com.apple.FinderInfo "$app" >/dev/null 2>&1; then
   /usr/bin/xattr -d com.apple.FinderInfo "$app"
 fi

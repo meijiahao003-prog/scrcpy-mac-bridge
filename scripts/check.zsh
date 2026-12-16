@@ -10,5 +10,5 @@ opts=(-swift-version 5 -target arm64-apple-macos13.0 -module-cache-path "$scratc
 /usr/bin/xcrun swiftc "${opts[@]}" -typecheck macos/*.swift
 /usr/bin/xcrun swiftc "${opts[@]}" -typecheck scripts/Pair.swift
 /usr/bin/xcrun swiftc "${opts[@]}" -typecheck macos/Trust.swift macos/SecurePipe.swift tests/tls/main.swift
-/usr/bin/xcrun swiftc "${opts[@]}" macos/DeviceState.swift tests/main.swift -o "$scratch/states"
+/usr/bin/xcrun swiftc "${opts[@]}" macos/DeviceState.swift macos/Recovery.swift tests/main.swift -o "$scratch/states"
 "$scratch/states"

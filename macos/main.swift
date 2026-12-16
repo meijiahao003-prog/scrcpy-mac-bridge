@@ -1,4 +1,5 @@
 import Cocoa
+import Network
 import CryptoKit
 
 let root = Bundle.main.bundleURL.appendingPathComponent("Contents")
@@ -105,7 +106,7 @@ func advertisedIP() -> String? {
     return Set(candidates).count == 1 ? candidates.first : nil
 }
 
-enum Link { case wifi(String), cable(String), retry, quit }
+enum Link { case wifi(String), cable(String), retry, waitForWiFi, quit }
 enum Phase { case background, connecting, unlocking, visible, closing, recovering, exiting }
 final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
@@ -120,6 +121,270 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var disableOnExit = false
     private let queue = DispatchQueue(label:"local.scrcpy.connection")
     private var attempt = UUID()
+
+    // One Wi-Fi retry owner for mirroring, notification-only sessions and cold starts.
+    // All decisions are made on the main queue. Network and ADB work stays on queue.
+    private var recovery = Recovery()
+    private weak var interruptedPlayer: Process?
+    private var nextCheck: DispatchWorkItem?
+    private var monitor = NWPathMonitor()
+    private var previousPath: NWPath?
+    private var retryToken = UUID()
+    private var probing = false
+    private var inactive = Set<String>()
+    private var retryAt: Date?
+    private var verifiedAt: Date?
+    private let automaticItem = NSMenuItem()
+    private let noticeItem = NSMenuItem()
+    private let diagnosis = NSMenu()
+    private let progress = NSMenuItem()
+    private var automatic: Bool { !defaults.bool(forKey:"disableReconnect") }
+    private var notices: Bool { !defaults.bool(forKey:"disableRecoveryNotice") }
+
+    private func configureRecovery(_ menu:NSMenu) {
+        let item = menu.addItem(withTitle:"连接诊断",action:nil,keyEquivalent:"")
+        item.submenu = diagnosis
+        diagnosis.delegate = self
+        menu.addItem(progress)
+        for (entry,title,action) in [
+            (automaticItem,"自动重连",#selector(toggleReconnect)),
+            (noticeItem,"连接恢复时提醒",#selector(toggleNotices))
+        ] {
+            entry.title = title
+            entry.target = self
+            entry.action = action
+            menu.addItem(entry)
+        }
+        SecureLink.shared.onLoss = { [weak self] id in self?.lostLink(id) }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.screensDidWakeNotification] {
+            center.addObserver(self,selector:#selector(wakeCheck(_:)),name:name,object:nil)
+        }
+        monitor.pathUpdateHandler = { [weak self] path in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let prior = self.previousPath
+                self.previousPath = path
+                if let prior, prior != path, path.status == .satisfied, self.recovery.offline {
+                    self.scheduleCheck(after:1)
+                }
+            }
+        }
+        monitor.start(queue:DispatchQueue(label:"local.scrcpy.network-path"))
+        refreshRecovery()
+        fillDiagnosis()
+    }
+    private func refreshRecovery() {
+        automaticItem.state = automatic ? .on : .off
+        noticeItem.state = notices ? .on : .off
+        connectionLabel.title = defaults.string(forKey:"linkStatus") ?? "等待安全连接"
+        if recovery.offline, phase != .exiting {
+            let count = recovery.failures
+            if probing { progress.title = "正在重连 · 核对手机与证书" }
+            else if !automatic { progress.title = "重连已暂停 · 可在连接诊断中重试" }
+            else if let due = retryAt {
+                let prefix = count == 0 ? "连接中断" : "已失败 \(count) 次"
+                progress.title = prefix + " · \(max(1,Int(ceil(due.timeIntervalSinceNow)))) 秒后重试"
+            } else { progress.title = "等待恢复连接" }
+        } else if let restored = recovery.restored {
+            progress.title = "上次恢复 · " + stamp(restored)
+        } else { progress.title = "" }
+        progress.isHidden = progress.title.isEmpty
+        if defaults.string(forKey:"reconnectStatus") != progress.title {
+            defaults.set(progress.title, forKey:"reconnectStatus")
+        }
+    }
+    private func stamp(_ date:Date) -> String {
+        DateFormatter.localizedString(from:date,dateStyle:.none,timeStyle:.medium)
+    }
+    private func fillDiagnosis() {
+        diagnosis.autoenablesItems = false
+        diagnosis.removeAllItems()
+        func label(_ text:String) {
+            diagnosis.addItem(withTitle:text,action:nil,keyEquivalent:"").isEnabled = false
+        }
+        label(connectionLabel.title)
+        if let verifiedAt, device?.hasPrefix("127.0.0.1:") == true {
+            label("上次核验手机身份 · " + stamp(verifiedAt))
+        }
+        if let start = recovery.since {
+            label("中断于 " + stamp(start))
+            if !progress.isHidden { label(progress.title) }
+        }
+        if let cause = recovery.cause ?? defaults.string(forKey:"lastConnectionIssue"), cause != connectionLabel.title {
+            label("最近异常 · " + cause)
+        }
+        if let value = defaults.object(forKey:"lastRecoveryTime") as? Double {
+            let date = Date(timeIntervalSince1970:value)
+            let time = DateFormatter.localizedString(from:date,dateStyle:.short,timeStyle:.medium)
+            let duration = defaults.integer(forKey:"lastOutageSeconds")
+            label("上次恢复 · " + time + " · 检测中断后 " + String(duration) + " 秒")
+        }
+        if let state = defaults.string(forKey:"alertStatus") { label("手机通知 · " + state) }
+        if notices, let note = defaults.string(forKey:"restoreNoticeStatus") { label("上次恢复提醒 · " + note) }
+        if recovery.offline {
+            diagnosis.addItem(.separator())
+            label("确认两端在同一可信网络，手机加密服务已启动。")
+            label("持续超时可唤醒手机，断开并重连手机 Wi-Fi。")
+        }
+        diagnosis.addItem(.separator())
+        let check = diagnosis.addItem(withTitle: recovery.offline ? "立即重试" : "立即检查连接",
+                                      action:#selector(manualCheck),keyEquivalent:"")
+        check.target = self
+        check.isEnabled = !probing && (phase == .background || phase == .visible || (phase == .recovering && recovery.offline))
+    }
+    @objc private func toggleReconnect() {
+        defaults.set(automatic,forKey:"disableReconnect")
+        if automatic && recovery.offline {
+            if phase == .background { update(.background,"后台运行 · 等待重连") }
+            scheduleCheck(after:0)
+        }
+        else if !automatic {
+            recovery.cancelWindow()
+            if phase == .recovering { standby() }
+            if recovery.offline && phase == .background { update(.background,"后台运行 · 重连已暂停") }
+            if !probing { cancelCheck() }
+        }
+        refreshRecovery()
+    }
+    @objc private func toggleNotices() {
+        defaults.set(notices,forKey:"disableRecoveryNotice")
+        if notices { alerts.requestRestorePermission() }
+        refreshRecovery()
+    }
+    @objc private func manualCheck() {
+        if let id = device, !id.hasPrefix("127.0.0.1:") {
+            queue.async {
+                let ok = verifiedCable() == id
+                DispatchQueue.main.async {
+                    guard self.device == id else { return }
+                    defaults.set(ok ? "USB 直连" : "USB 已断开 · 请重新接线或打开投屏",forKey:"linkStatus")
+                    self.refreshRecovery()
+                }
+            }
+            return
+        }
+        scheduleCheck(after:0,manual:true)
+    }
+    @objc private func wakeCheck(_ note:Notification) {
+        DispatchQueue.main.async {
+            if note.name == NSWorkspace.didWakeNotification { self.inactive.remove("sleep") }
+            if note.name == NSWorkspace.screensDidWakeNotification { self.inactive.remove("screen") }
+            if note.name == NSWorkspace.sessionDidBecomeActiveNotification { self.inactive.remove("session") }
+            if self.recovery.offline { self.scheduleCheck(after:1) }
+        }
+    }
+    private func cancelCheck() {
+        nextCheck?.cancel()
+        nextCheck = nil
+        retryToken = UUID()
+        retryAt = nil
+        probing = false
+    }
+    private func stopRecovery() {
+        cancelCheck()
+        monitor.cancel()
+        SecureLink.shared.onLoss = nil
+        recovery.cancelWindow()
+    }
+    private func scheduleCheck(after seconds:Int,manual:Bool=false) {
+        guard phase != .exiting, !probing, (manual || (automatic && recovery.offline)) else {
+            refreshRecovery()
+            return
+        }
+        cancelCheck()
+        let generation = retryToken
+        let job = DispatchWorkItem { [weak self] in
+            guard let self, self.retryToken == generation, self.phase != .exiting else { return }
+            self.retryAt = nil
+            if self.phase == .recovering && !self.recovery.wantsWindow() { self.standby() }
+            guard self.phase == .background || self.phase == .recovering || (manual && self.phase == .visible) else {
+                if self.recovery.offline { self.scheduleCheck(after:2) }
+                return
+            }
+            self.probing = true
+            self.refreshRecovery()
+            self.queue.async {
+                guard DispatchQueue.main.sync(execute:{ self.retryToken == generation }) else { return }
+                let ip = verifiedCable().flatMap(wlan)
+                let found = SecureLink.shared.open(preferredIP:ip,explicit:true)
+                let problem = SecureLink.shared.lastFailure()
+                DispatchQueue.main.async {
+                    guard self.retryToken == generation, self.phase != .exiting else { return }
+                    self.probing = false
+                    if let id = found, SecureLink.shared.ready(id) {
+                        let deadline = self.recovery.windowDeadline
+                        let result = self.acceptWiFi(id)
+                        if self.phase == .recovering {
+                            if result.window && self.inactive.isEmpty && self.player == nil {
+                                self.prepareMirror(id,allowRecovery:true,automatic:true,deadline:deadline)
+                            } else { self.standby() }
+                        } else if self.phase == .background { self.standby() }
+                    } else {
+                        self.recordFailure(problem)
+                    }
+                }
+            }
+        }
+        nextCheck = job
+        retryAt = Date().addingTimeInterval(TimeInterval(seconds))
+        refreshRecovery()
+        DispatchQueue.main.asyncAfter(deadline:.now()+Double(seconds),execute:job)
+    }
+    @discardableResult
+    private func acceptWiFi(_ id:String) -> Recovery.Result {
+        cancelCheck()
+        device = id
+        verifiedAt = Date()
+        alerts.attach(id)
+        let result = recovery.connected(notifications:notices)
+        if let seconds = result.seconds {
+            defaults.set(Date().timeIntervalSince1970,forKey:"lastRecoveryTime")
+            defaults.set(seconds,forKey:"lastOutageSeconds")
+            if result.notice { alerts.recoveryNotice() }
+        }
+        refreshRecovery()
+        return result
+    }
+    private func clearSensitiveIntent() {
+        route = nil
+        routeGeneration = UUID()
+        reopen = false
+        if holding { stopKeeper() }
+    }
+    private func recordFailure(_ reason:String,window:Bool=false) {
+        clearSensitiveIntent()
+        if window && automatic && inactive.isEmpty { recovery.requestWindow() }
+        recovery.failed(reason)
+        defaults.set(reason,forKey:"lastConnectionIssue")
+        if phase != .visible && phase != .closing {
+            update(recovery.wantsWindow() && automatic ? .recovering : .background,
+                   automatic ? "等待手机 · 自动重连中" : "等待手机 · 自动重连已暂停")
+        }
+        scheduleCheck(after:recovery.delay)
+    }
+    private func lostLink(_ id:String) {
+        guard phase != .exiting, device == id, !SecureLink.shared.ready(id) else { return }
+        device = nil
+        let problem = SecureLink.shared.lastFailure()
+        recovery.lost(problem)
+        defaults.set(problem,forKey:"lastConnectionIssue")
+        alerts.recovering()
+        if phase == .unlocking { cancelUnlock() }
+        if phase == .recovering && !recovery.wantsWindow() { standby() }
+        clearSensitiveIntent()
+        if phase == .background { update(.background,automatic ? "后台运行 · 等待重连" : "后台运行 · 连接已断开") }
+        if let p = player, phase == .visible {
+            // A dead ADB stream normally ends scrcpy with exit code 2. Ensure
+            // an orphaned process cannot hold up background recovery forever.
+            DispatchQueue.main.asyncAfter(deadline:.now()+3) { [weak self,weak p] in
+                guard let self, let p, self.phase == .visible, self.player === p, p.isRunning else { return }
+                self.interruptedPlayer = p
+                p.interrupt()
+            }
+        }
+        scheduleCheck(after:2)
+    }
 
     // The assistant has no password field, never receives key events and only
     // uses scrcpy on the selected, verified USB or mutual TLS transport.
@@ -261,7 +526,35 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
     }
-    private func prepareMirror(_ id:String,allowRecovery:Bool,automatic:Bool) {
+    private func resumeWindow(_ id:String, token:UUID, deadline:Date?, verified:Bool, state:PhoneLock) {
+        guard attempt == token, phase == .connecting || phase == .recovering else { return }
+        let current = device == id && SecureLink.shared.ready(id)
+        switch WindowRecovery.decide(until:deadline,allowed:automatic && inactive.isEmpty && player == nil,
+                                     verified:current && verified,state:state) {
+        case .cancel:
+            standby()
+            if !current || !verified { recordFailure("未能核实手机状态，请检查连接") }
+        case .show:
+            launch(id,allowRecovery:true)
+        case .wait:
+            if phase != .recovering {
+                update(.recovering,"连接已恢复 · 等待你在手机上解锁")
+            }
+            // Never wake, dismiss the keyguard, enable keyboard input or replay
+            // a chat action. The original request's deadline is never extended.
+            queue.asyncAfter(deadline:.now()+2) { [weak self] in
+                guard let self, DispatchQueue.main.sync(execute:{
+                    self.phase == .recovering && self.attempt == token
+                }) else { return }
+                let online = secureDevice(id)
+                let lock = online ? PhoneLock.read(id) : .unknown
+                DispatchQueue.main.async {
+                    self.resumeWindow(id,token:token,deadline:deadline,verified:online,state:lock)
+                }
+            }
+        }
+    }
+    private func prepareMirror(_ id:String,allowRecovery:Bool,automatic:Bool,deadline:Date?=nil) {
         guard player == nil, phase != .exiting else { return }
         let token = UUID()
         attempt = token
@@ -273,16 +566,27 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let state = online ? PhoneLock.read(id) : .unknown
             DispatchQueue.main.async {
                 guard self.attempt == token, self.phase == .connecting else { return }
+                guard self.device == id, !id.hasPrefix("127.0.0.1:") || SecureLink.shared.ready(id) else {
+                    self.recordFailure(SecureLink.shared.lastFailure(),window:!automatic)
+                    return
+                }
+                if automatic {
+                    self.resumeWindow(id,token:token,deadline:deadline,verified:online,state:state)
+                    return
+                }
                 if state == .unlocked {
                     self.launch(id,allowRecovery:allowRecovery)
                     return
                 }
                 if self.holding && self.keeper != nil { self.stopKeeper() }
-                guard online, !automatic else {
+                guard online else {
                     self.route = nil
                     if self.holding { self.stopKeeper() }
                     self.standby()
-                    self.update(.background,online ? "手机已锁 · 点菜单继续" : "连接中断 · 点菜单重试")
+                    self.update(.background,"连接中断 · 等待手机")
+                    if id.hasPrefix("127.0.0.1:") {
+                        self.recordFailure("未能核实手机状态，请检查连接",window:!automatic)
+                    }
                     return
                 }
                 self.update(.unlocking,"请先解锁手机 · 等待验证")
@@ -319,16 +623,28 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         holding = CommandLine.arguments.contains("--hold-this-session")
         reportHold(holding ? "等待首次系统解锁" : "关窗后正常锁屏")
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification] {
-            NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(endHoldOnSleep),name:name,object:nil)
+            NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(endHoldOnSleep(_:)),name:name,object:nil)
         }
     }
-    @objc private func endHoldOnSleep() {
+    @objc private func endHoldOnSleep(_ note:Notification) {
         DispatchQueue.main.async {
+            if note.name == NSWorkspace.willSleepNotification { self.inactive.insert("sleep") }
+            if note.name == NSWorkspace.screensDidSleepNotification { self.inactive.insert("screen") }
+            if note.name == NSWorkspace.sessionDidResignActiveNotification { self.inactive.insert("session") }
+            self.recovery.cancelWindow()
+            self.reopen = false
+            self.route = nil
+            self.routeGeneration = UUID()
+            if self.phase == .recovering { self.standby() }
             if self.phase == .unlocking { self.cancelUnlock() }
             else if self.phase == .connecting {
                 self.route = nil
                 if self.holding { self.stopKeeper() }
                 self.standby()
+                if self.device == nil && self.automatic {
+                    self.recovery.lost("Mac 休眠，等待恢复连接")
+                    self.scheduleCheck(after:2)
+                }
             } else if self.holding { self.cancelHold() }
         }
     }
@@ -459,6 +775,8 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windowButton.target = self
         windowButton.action = #selector(toggleWindow)
         menu.addItem(.separator())
+        configureRecovery(menu)
+        menu.addItem(.separator())
         configureHold(menu)
         alerts.openMirror = { [weak self] token in self?.openNotice(token) }
         alerts.install(menu)
@@ -470,26 +788,21 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         if CommandLine.arguments.contains("--resume-background") {
             standby()
-            let token = attempt
-            queue.async {
-                let id = SecureLink.shared.open(explicit:true)
-                DispatchQueue.main.async {
-                    guard self.phase == .background, self.attempt == token else {return}
-                    if let id = id {
-                        self.device = id
-                        self.alerts.attach(id)
-                    } else { self.update(.background,"等待手机 · 请打开投屏重试") }
-                }
-            }
+            scheduleCheck(after:0,manual:true)
         } else { openOrFocus() }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func menuWillOpen(_ menu: NSMenu) {
         alerts.refresh()
-        connectionLabel.title = defaults.string(forKey:"linkStatus") ?? "等待安全连接"
+        refreshRecovery()
+        if menu !== diagnosis { fillDiagnosis() }
+    }
+    func menuNeedsUpdate(_ menu:NSMenu) {
+        if menu === diagnosis { refreshRecovery(); fillDiagnosis() }
     }
     func applicationDidBecomeActive(_ notification: Notification) { alerts.refresh() }
     func applicationWillTerminate(_ notification: Notification) {
+        stopRecovery()
         if phase == .unlocking { clearUnlock() }
         if let p = player, p.isRunning { p.interrupt() }
         if holding { stopKeeper() }
@@ -510,7 +823,7 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .visible: windowButton.title = "关闭投屏窗口，助手留在后台"
         case .closing: windowButton.title = "重新打开投屏"
         case .unlocking: windowButton.title = "取消解锁，转到后台"
-        case .recovering: windowButton.title = "取消重连，转到后台"
+        case .recovering: windowButton.title = "取消恢复投屏，转到后台"
         default: windowButton.title = "打开投屏窗口"
         }
     }
@@ -553,7 +866,11 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if phase == .visible, let p = player, p.isRunning {
             update(.closing,"正在关闭投屏…")
             p.interrupt()
-        } else if phase == .recovering { standby() }
+        } else if phase == .recovering {
+            recovery.cancelWindow()
+            clearSensitiveIntent()
+            standby()
+        }
         else { openOrFocus() }
     }
     private func openOrFocus() {
@@ -576,14 +893,16 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         guard phase != .connecting else { return }
+        cancelCheck()
+        recovery.cancelWindow()
         let previous = device
         update(.connecting,"正在连接手机…")
         let token = UUID()
         attempt = token
         queue.async {
             let link: Link
-            if let last = previous, let verified = backgroundDevice(last,allowUSB:false) {
-                link = verified.hasPrefix("127.0.0.1:") ? .wifi(verified) : .cable(verified)
+            if let last = previous, !last.hasPrefix("127.0.0.1:"), verifiedCable() == last {
+                link = .cable(last)
             } else {
                 var result = Link.retry
                 while case .retry = result {
@@ -595,10 +914,25 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 guard self.attempt == token, self.phase == .connecting else { return }
                 switch link {
-                case let .wifi(id), let .cable(id): self.prepareMirror(id,allowRecovery:true,automatic:false)
+                case let .wifi(id):
+                    guard SecureLink.shared.ready(id) else {
+                        self.recordFailure(SecureLink.shared.lastFailure(),window:true)
+                        return
+                    }
+                    self.acceptWiFi(id)
+                    self.prepareMirror(id,allowRecovery:true,automatic:false)
+                case let .cable(id):
+                    self.cancelCheck()
+                    self.recovery = Recovery()
+                    self.prepareMirror(id,allowRecovery:false,automatic:false)
+                case .waitForWiFi:
+                    self.recordFailure(SecureLink.shared.lastFailure(),window:true)
                 case .quit, .retry:
-                    self.route = nil
-                    if previous == nil { self.finish(false) } else { self.standby() }
+                    self.clearSensitiveIntent()
+                    if previous == nil { self.finish(false) } else {
+                        self.standby()
+                        if self.recovery.offline { self.scheduleCheck(after:self.recovery.delay) }
+                    }
                 }
             }
         }
@@ -609,6 +943,7 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if phase == .unlocking { clearUnlock() }
         guard phase != .exiting else { return }
         if holding { stopKeeper() }
+        stopRecovery()
         disableOnExit = disable
         reopen = false
         attempt = UUID()
@@ -639,13 +974,6 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
         }
     }
-    func problem(_ message: String, _ usb: String?) -> Link {
-        let buttons = usb == nil ? ["重试","退出"] : ["重试","改用 USB","退出"]
-        let pick = alert("暂时无法无线投屏",message,buttons)
-        if pick == 0 { return .retry }
-        if pick == 1, let u = usb { return .cable(u) }
-        return .quit
-    }
     func choose() -> Link {
         let usb = verifiedCable()
         let ip = usb.flatMap(wlan)
@@ -659,10 +987,16 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Thread.sleep(forTimeInterval:2)
             return .retry
         }
-        let explanation = SecureLink.shared.lastFailure() + "。请在手机上打开「投屏加密连接」并启动服务，保持两端在同一可信网络。手机重启后可能需要接一次 USB。助手不会改用明文无线连接。"
-        let choice = problem(explanation,usb)
-        if case .cable = choice { defaults.set("USB 直连",forKey:"linkStatus") }
-        return choice
+        // No modal retry for a Wi-Fi outage. Only explicit choices involving
+        // a verified cable can interrupt the user.
+        guard let usb else { return .waitForWiFi }
+        let choice = alert("暂时无法无线投屏",SecureLink.shared.lastFailure(),
+                           ["等待无线重连","改用 USB","取消"])
+        if choice == 1, verifiedCable() == usb {
+            defaults.set("USB 直连",forKey:"linkStatus")
+            return .cable(usb)
+        }
+        return choice == 0 ? .waitForWiFi : .quit
     }
     func closePort(_ id: String) {
         let usb = verifiedCable()
@@ -719,28 +1053,24 @@ final class Mirror: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if phase == .exiting { completeExit(); return }
         if reopen { standby(); openOrFocus(); return }
         // A normal close, including the red window button, only ends scrcpy.
-        if phase == .closing || p.terminationReason == .uncaughtSignal || p.terminationStatus == 0 {
+        let forced = interruptedPlayer === p
+        interruptedPlayer = nil
+        if phase == .closing || (!forced && (p.terminationReason == .uncaughtSignal || p.terminationStatus == 0)) {
             standby()
             return
         }
         if holding { stopKeeper() }
-        guard allowRecovery && p.terminationStatus == 2 else {
+        clearSensitiveIntent()
+        guard allowRecovery && (forced || p.terminationStatus == 2) && automatic else {
             standby()
             update(.background,"投屏已中断 · 点此菜单重开")
             return
         }
+        // Exit 2 means device loss. Red-button closes never reach this branch.
+        if inactive.isEmpty { recovery.requestWindow() }
+        if !recovery.offline { recovery.lost("投屏连接中断，正在检查手机") }
         update(.recovering,"正在恢复无线投屏…")
-        let token = UUID()
-        attempt = token
-        queue.asyncAfter(deadline:.now()+3) {
-            guard DispatchQueue.main.sync(execute:{ self.attempt == token }) else { return }
-            let found = backgroundDevice(id,allowUSB:false)
-            DispatchQueue.main.async {
-                guard self.attempt == token, self.phase == .recovering else { return }
-                if let live = found { self.prepareMirror(live,allowRecovery:false,automatic:true) }
-                else { self.standby() }
-            }
-        }
+        scheduleCheck(after:2)
     }
 }
 let app = NSApplication.shared

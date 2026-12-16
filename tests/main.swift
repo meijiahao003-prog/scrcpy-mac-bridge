@@ -24,3 +24,63 @@ let cases:[(String,String?)] = [
 ]
 for (text,cable) in cases {precondition(keyboardCandidate(text,hash:"serial")==cable)}
 print(states.count,"lock tests passed,", cases.count, "USB checks passed")
+
+let epoch = Date(timeIntervalSince1970: 1000)
+func time(_ s: Int) -> Date { epoch.addingTimeInterval(Double(s)) }
+var recovery = Recovery()
+var checks = 0
+func check(_ value: Bool) { precondition(value); checks += 1 }
+check(!recovery.connected(notifications:true,at:time(0)).notice)
+check(!recovery.offline)
+recovery.requestWindow(at:time(1))
+for (offset,delay) in [2,4,8,15,30,30,30].enumerated() {
+    recovery.failed("timeout",at:time(offset+1))
+    check(recovery.delay == delay)
+}
+check(recovery.since == time(1) && recovery.failures == 7)
+var cold = Recovery()
+cold.requestWindow(at:time(0))
+cold.failed("offline",at:time(0))
+let firstConnect = cold.connected(notifications:true,at:time(4))
+check(!firstConnect.notice && firstConnect.window)
+let first = recovery.connected(notifications:true,at:time(20))
+check(first.window && first.notice && first.seconds == 19)
+check(!recovery.wantsWindow(at:time(21)) && recovery.failures == 0)
+check(!recovery.connected(notifications:true,at:time(21)).notice)
+recovery.lost("dropped",at:time(22))
+recovery.requestWindow(at:time(23))
+recovery.cancelWindow()
+let flapping = recovery.connected(notifications:true,at:time(30))
+check(!flapping.window && !flapping.notice)
+recovery.failed("lost",at:time(60))
+recovery.requestWindow(at:time(60))
+check(recovery.wantsWindow(at:time(179)))
+check(!recovery.wantsWindow(at:time(181)))
+let delayed = recovery.connected(notifications:true,at:time(200))
+check(!delayed.window && delayed.notice)
+recovery.lost("lost",at:time(230))
+check(!recovery.connected(notifications:false,at:time(300)).notice)
+recovery.lost("lost",at:time(301))
+let background = recovery.connected(notifications:true,at:time(302))
+check(background.notice && !background.window)
+check(recovery.restored == time(302))
+recovery.lost("offline",at:time(400))
+check(recovery.delay == 2 && recovery.failures == 0)
+for (offset,wait) in [4,8,15,30,30].enumerated() {
+    recovery.failed("timeout",at:time(402+offset))
+    check(recovery.delay == wait)
+}
+check(recovery.connected(notifications:true,at:time(440)).seconds == 40)
+check(recovery.delay == 2)
+print(checks,"recovery checks passed")
+let windowCases: [(Int,Bool,Bool,PhoneLock,WindowRecovery)] = [
+    (2,true,true,.locked,.wait), (20,true,true,.unknown,.wait),
+    (30,true,true,.unlocked,.show), (30,false,true,.unlocked,.cancel),
+    (30,true,false,.unlocked,.cancel), (121,true,true,.unlocked,.cancel),
+    (-10,true,true,.unlocked,.cancel)
+]
+for (offset,enabled,verified,state,expected) in windowCases {
+    precondition(WindowRecovery.decide(until:time(120),at:time(offset),
+                                      allowed:enabled,verified:verified,state:state) == expected)
+}
+print(windowCases.count, "window recovery checks passed")

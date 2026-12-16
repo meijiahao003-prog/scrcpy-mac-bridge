@@ -9,6 +9,12 @@ final class SecurePipe {
     let endpoint: String
     private let stream: StreamPair
     var active: Bool { stream.active }
+    var failure: String? { stream.failure }
+    var timeoutMessage: String { stream.timeoutMessage }
+
+    // Register only after verifying the ADB device. Even a close that raced
+    // with verification is delivered once, outside the network callback queue.
+    func onClose(_ action: @escaping (String) -> Void) { stream.observeClose(action) }
 
     init?(address: String, identity: SecIdentity, phonePin: String) {
         let octets = address.split(separator: ".", omittingEmptySubsequences: false)
@@ -39,11 +45,63 @@ final class SecurePipe {
         private var tlsReady = false
         private var forwarding = false
         // Verification and connection callbacks run on the same private queue.
-        private final class PinResult: @unchecked Sendable { var accepted = false }
+        private final class PinResult: @unchecked Sendable {
+            var accepted = false
+            var refused = false
+        }
         private let pinResult = PinResult()
         private var directions: UInt8 = 0
+        private var terminal: String?
+        private var waiting: NWError?
+        private var observer: ((String) -> Void)?
         var active: Bool { queue.sync { !closed && directions == 3 } }
+        var failure: String? { queue.sync { terminal } }
+        var timeoutMessage: String { queue.sync { terminal ?? timeout() } }
         func stop() { queue.sync { close() } }
+
+        func observeClose(_ action: @escaping (String) -> Void) {
+            queue.async {
+                self.observer = action
+                self.notifyIfClosed()
+            }
+        }
+        private func notifyIfClosed() {
+            guard let callback = observer, let message = terminal else { return }
+            observer = nil
+            DispatchQueue.global(qos: .utility).async { callback(message) }
+        }
+
+        // Report only observed stages. TLS ready alone does not prove the
+        // phone accepted the Mac certificate or that its local adbd is up.
+        private func timeout() -> String {
+            if pinResult.refused { return describe(nil, remote: true) }
+            if let waiting { return describe(waiting, remote: true) }
+            if !localReady { return "本机 ADB 未接入回环端口，请重试或重启 Mac 助手" }
+            if !tlsReady { return "连接手机加密服务超时，请唤醒手机并核对 Wi-Fi 地址" }
+            if directions & 1 == 0 { return "本机 ADB 未完成请求，请重试或重启 Mac 助手" }
+            if directions & 2 == 0 { return "未收到手机调试响应，请核对加密服务和 ADB 端口" }
+            return "ADB 设备未就绪，请在手机上检查调试授权"
+        }
+        private func describe(_ error: NWError?, remote: Bool) -> String {
+            if pinResult.refused { return "手机证书校验失败，请核对设备、两端时间和 USB 绑定" }
+            guard remote else { return "本机 ADB 连接中断，请重试或重启 Mac 助手" }
+            switch error {
+            case .posix(.ECONNREFUSED):
+                return "加密端口拒绝连接，请核对手机地址并启动「投屏加密连接」"
+            case .posix(.ENETUNREACH), .posix(.EHOSTUNREACH), .posix(.ENETDOWN), .posix(.EHOSTDOWN):
+                return "手机网络地址不可达，请检查 Wi-Fi、路由和手机地址"
+            case .posix(.EPERM), .posix(.EACCES):
+                return "网络访问受限，请检查 Mac 的「本地网络」权限"
+            case .posix(.ETIMEDOUT):
+                return "加密连接超时，请唤醒手机并核对 Wi-Fi 地址"
+            case .tls:
+                return "TLS 通信失败，请检查两端时间、加密服务和配对状态"
+            default:
+                if directions == 3 { return "加密连接已中断，请检查 Wi-Fi 和手机服务" }
+                if tlsReady { return "调试握手中断，请核对手机加密服务和 ADB 端口" }
+                return "未完成加密连接，请核对手机地址和加密服务"
+            }
+        }
 
         private static func valid(_ cert: SecCertificate, at now: Date) -> Bool {
             if #available(macOS 15.0, *) {
@@ -103,6 +161,7 @@ final class SecurePipe {
             sec_protocol_options_set_tls_false_start_enabled(options, false)
             sec_protocol_options_set_verify_block(options, { [pinResult] _, trust, complete in
                 pinResult.accepted = Self.verify(trust, pin: pin)
+                pinResult.refused = !pinResult.accepted
                 complete(pinResult.accepted)
             }, queue)
             let remote = NWParameters(tls: tls, tcp: Self.tcp())
@@ -117,7 +176,10 @@ final class SecurePipe {
                 switch state {
                 case .ready: signal.signal()
                 case .failed, .waiting, .cancelled:
-                    if self.inbound == nil { self.close(); signal.signal() }
+                    if self.inbound == nil {
+                        self.close("本机回环监听不可用，请重启 Mac 助手")
+                        signal.signal()
+                    }
                 default: break
                 }
             }
@@ -138,7 +200,7 @@ final class SecurePipe {
                   let port = listener.port?.rawValue, port > 0 else { stop(); return nil }
             queue.asyncAfter(deadline: .now() + 15) { [weak self] in
                 guard let self, self.directions != 3 else { return }
-                self.close()
+                self.close(self.timeout())
             }
             return port
         }
@@ -149,12 +211,13 @@ final class SecurePipe {
                 switch state {
                 case .ready:
                     if tls {
+                        self.waiting = nil
                         guard self.pinResult.accepted,
                               let meta = self.outbound.metadata(definition: NWProtocolTLS.definition)
                                 as? NWProtocolTLS.Metadata,
                               sec_protocol_metadata_get_negotiated_tls_protocol_version(
                                   meta.securityProtocolMetadata) == .TLSv13 else {
-                            self.close()
+                            self.close("未确认手机证书和 TLS 1.3，请检查加密服务及 USB 绑定")
                             return
                         }
                         self.tlsReady = true
@@ -166,7 +229,20 @@ final class SecurePipe {
                     self.forwarding = true
                     self.pump(client, self.outbound, bit: 1)
                     self.pump(self.outbound, client, bit: 2)
-                case .failed, .cancelled, .waiting: self.close()
+                case .waiting(let error):
+                    // Network.framework can recover while Wi-Fi is returning.
+                    // Only allow this during establishment, under the deadline.
+                    switch error {
+                    case .posix(.ECONNREFUSED), .posix(.EPERM), .posix(.EACCES), .tls:
+                        self.close(self.describe(error, remote: tls))
+                    default:
+                        if tls && !self.tlsReady { self.waiting = error }
+                        else { self.close(self.describe(error, remote: tls)) }
+                    }
+                case .preparing:
+                    if tls { self.waiting = nil }
+                case .failed(let error): self.close(self.describe(error, remote: tls))
+                case .cancelled: self.close(self.describe(nil, remote: tls))
                 default: break
                 }
             }
@@ -180,23 +256,31 @@ final class SecurePipe {
             from.receive(minimumIncompleteLength: 1, maximumLength: 128 * 1024) {
                 [weak self] data, _, eof, error in
                 guard let self, !self.closed else { return }
-                guard error == nil, let data, !data.isEmpty else { self.close(); return }
+                guard error == nil, let data, !data.isEmpty else {
+                    self.close(self.describe(error, remote: bit == 2))
+                    return
+                }
                 to.send(content: data, completion: .contentProcessed { [weak self] failure in
                     guard let self, !self.closed else { return }
-                    guard failure == nil, !eof else { self.close(); return }
+                    guard failure == nil, !eof else {
+                        self.close(self.describe(failure, remote: failure == nil ? bit == 2 : bit == 1))
+                        return
+                    }
                     self.directions |= bit
                     self.pump(from, to, bit: bit)
                 })
             }
         }
 
-        private func close() {
+        private func close(_ message: String = "加密连接已关闭") {
             guard !closed else { return }
             closed = true
+            terminal = message
             listener.cancel()
             inbound?.forceCancel()
             outbound.forceCancel()
             inbound = nil
+            notifyIfClosed()
         }
     }
 }

@@ -6,7 +6,6 @@ final class NotificationRelay {
     private let worker = DispatchQueue(label:"local.scrcpy.notifications")
     private let lock = NSLock()
     private var ended = false
-    private let finished = DispatchSemaphore(value:0)
     private var fd: Int32 = -1
     private var running: Bool { lock.lock(); defer { lock.unlock() }; return !ended }
     private static let target = "localabstract:local.scrcpy.phone.alerts.v1"
@@ -16,12 +15,10 @@ final class NotificationRelay {
         ended = true
         if fd >= 0 { _ = shutdown(fd,SHUT_RDWR) }
         lock.unlock()
-        _ = finished.wait(timeout:.now()+1.2)
     }
 
     func start(_ id: String, status: @escaping (String) -> Void, receive: @escaping (PhoneNotice) -> Void) {
         worker.async {
-            defer { self.finished.signal() }
             let file = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/local.scrcpy.mirror.wifi/pair.p256")
             guard let raw = try? Data(contentsOf:file), raw.count == 32,
@@ -29,7 +26,15 @@ final class NotificationRelay {
             else { status("找不到本机配对密钥"); return }
             var delay = 2
             while self.running {
-                if let current = backgroundDevice(id,allowUSB:true), self.running {
+                // The app owns TLS reconnection. The relay can retry its own socket
+                // or temporarily use the verified cable, never create a second TLS pipe.
+                let current: String?
+                if id.hasPrefix("127.0.0.1:") {
+                    current = SecureLink.shared.ready(id) ? id : verifiedCable()
+                } else {
+                    current = verifiedCable() == id ? id : nil
+                }
+                if let current = current, self.running {
                     self.open(current, privateKey, { message in
                         delay = 2
                         status(current == id ? message : message + (current.hasPrefix("127.0.0.1:") ? " · 加密 Wi-Fi" : " · USB"))

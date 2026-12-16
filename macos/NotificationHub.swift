@@ -28,6 +28,7 @@ final class NotificationHub: NSObject, UNUserNotificationCenterDelegate {
     private var enabled: Bool { !defaults.bool(forKey:"disablePhoneAlerts") }
     private var details: Bool { !defaults.bool(forKey:"hidePhonePreview") }
     private var requesting = false
+    private var noticeGeneration = UUID()
 
     func install(_ menu: NSMenu) {
         center.delegate = self
@@ -75,7 +76,52 @@ final class NotificationHub: NSObject, UNUserNotificationCenterDelegate {
         device = id
         begin()
     }
+    func recovering() {
+        noticeGeneration = UUID()
+        guard enabled else { return }
+        paint("等待手机重新连接")
+    }
+    func requestRestorePermission() {
+        center.requestAuthorization(options:[.alert,.sound]) { ok,_ in
+            if !ok { defaults.set("未获通知授权",forKey:"restoreNoticeStatus") }
+        }
+    }
+    func recoveryNotice() {
+        let id = "local.scrcpy.connection.restored"
+        noticeGeneration = UUID()
+        let token = noticeGeneration.uuidString
+        defaults.set("等待授权",forKey:"restoreNoticeStatus")
+        center.getNotificationSettings { [weak self] settings in
+            DispatchQueue.main.async {
+                guard let self, self.noticeGeneration.uuidString == token,
+                      let active = self.device, SecureLink.shared.ready(active),
+                      !defaults.bool(forKey:"disableRecoveryNotice") else { return }
+                guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+                    defaults.set("未获通知授权",forKey:"restoreNoticeStatus")
+                    return
+                }
+                let content = UNMutableNotificationContent()
+                content.title = "手机加密连接已恢复"
+                content.body = "两端已通过验证，点击可查看投屏。"
+                content.threadIdentifier = id
+                content.userInfo = ["recovered":token]
+                let request = UNNotificationRequest(identifier:id,content:content,trigger:nil)
+                self.center.add(request) { error in
+                    defaults.set(error == nil ? "已提交" : "发送失败",forKey:"restoreNoticeStatus")
+                    guard error == nil else { return }
+                    DispatchQueue.main.asyncAfter(deadline:.now()+2) {
+                        self.center.getDeliveredNotifications { entries in
+                            if entries.contains(where:{ $0.request.identifier == id && $0.request.content.userInfo["recovered"] as? String == token }) {
+                                defaults.set("已送达",forKey:"restoreNoticeStatus")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     func detach() {
+        noticeGeneration = UUID()
         stopRelay()
         device = nil
         paint(enabled ? "等待手机连接" : "已暂停")
